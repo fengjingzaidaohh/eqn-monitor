@@ -1,74 +1,76 @@
 const express = require('express');
+const WebSocket = require('ws');
 const axios = require('axios');
 const app = express();
 const PORT = process.env.PORT || 10000;
 
-const sentSet = new Set();
-
-async function fetchNews() {
-  try {
-    const url = "https://api.eqn.news/public/v1/news?limit=5";
-    const res = await axios.get(url, {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-      },
-      timeout: 8000
-    });
-    // 方程式新闻直接返回数组，不是包在data里
-    const raw = res.data;
-    if (Array.isArray(raw)) return raw;
-    return [];
-  } catch (e) {
-    console.error("拉取新闻失败", e.message);
-    return [];
-  }
-}
-
+// 你的两个推送令牌
 const SPT_LIST = [
   "SPT_S5zJehBYa32q0yhW9sxRpwoXNne1",
   "SPT_m2DdU6QMetSYkzlvKSZCoasyTE22"
 ];
+const sent = new Set();
+let ws;
+let reconnectTimer;
 
-async function pushMsg(item) {
-  // 字段容错，防止某个字段不存在报错
-  const zh = item.zh || "";
-  const channels = Array.isArray(item.channels) ? item.channels.join(',') : "";
-  const coins = Array.isArray(item.coins) ? item.coins.join(',') : "";
-  const time = item.time || "";
-  const no = item.no;
-
-  const title = "【方程式快讯】";
-  const desp = `${zh}
-频道：${channels}
-币种：${coins}
-时间：${time}`;
+async function push(msg) {
+  const title = "【方程式新闻快讯】";
+  const coins = Array.isArray(msg.coins_included) ? msg.coins_included.join('、') : '';
+  const desp = `来源：${msg.source_name || '-'}\n标题：${msg.news_title || ''}\n币种：${coins || '-'}\n链接：${msg.url || ''}`;
 
   for (const spt of SPT_LIST) {
-    const pushUrl = `https://push.ft07.com/send/${spt}.send`;
     try {
-      await axios.post(pushUrl, { title, desp }, { timeout: 6000 });
-      console.log("✅ 推送成功，spt:", spt, "no:", no);
+      await axios.post(`https://push.ft07.com/send/${spt}.send`, { title, desp }, { timeout: 6000 });
+      console.log("✅ 推送成功 |", msg.news_title);
     } catch (e) {
-      console.error("❌ 推送失败 spt:", spt, e.response?.data || e.message);
+      console.error("❌ 推送失败", e.message);
     }
   }
-  sentSet.add(no);
 }
 
-app.get('/', async (req, res) => {
-  const list = await fetchNews();
-  console.log("本次拿到新闻数量：", list.length);
-  if (!Array.isArray(list)) {
-    return res.send("ok");
-  }
-  for (const item of list) {
-    if (item.no && !sentSet.has(item.no)) {
-      await pushMsg(item);
+function connect() {
+  console.log("🔌 连接 wss://api.eqn.news/public/ws");
+  ws = new WebSocket("wss://api.eqn.news/public/ws");
+
+  ws.on('open', () => {
+    console.log("✅ WS 已连接，等待快讯");
+    clearTimeout(reconnectTimer);
+  });
+
+  ws.on('message', (raw) => {
+    try {
+      const msg = JSON.parse(raw);
+      // 去重键：时间戳+标题，防止重复推送
+      const key = `${msg.timestamp}-${msg.news_title}`;
+      if (sent.has(key)) return;
+      sent.add(key);
+      // 防止Set无限膨胀
+      if (sent.size > 200) sent.clear();
+      push(msg);
+    } catch (err) {
+      console.error("消息解析失败：", err.message);
     }
-  }
-  res.send("ok");
+  });
+
+  ws.on('close', () => {
+    console.log("🔌 WS断开，5s后重连");
+    reconnectTimer = setTimeout(connect, 5000);
+  });
+
+  ws.on('error', (err) => {
+    console.error("WS错误：", err.message);
+    ws.close();
+  });
+}
+
+// 启动连接
+connect();
+
+// 保活页面，Render 访问这个地址就知道服务在线
+app.get('/', (req, res) => {
+  res.send("EquationNews WS 监控正在运行");
 });
 
 app.listen(PORT, () => {
-  console.log("server running on port", PORT);
+  console.log("✅ Web服务监听端口：", PORT);
 });
