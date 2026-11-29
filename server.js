@@ -3,8 +3,8 @@ const WebSocket = require('ws');
 const axios = require('axios');
 const app = express();
 const PORT = process.env.PORT || 10000;
+const SELF_URL = "https://eqn-monitor.onrender.com";
 
-// 你的两个推送令牌
 const SPT_LIST = [
   "SPT_S5zJehBYa32q0yhW9sxRpwoXNne1",
   "SPT_m2DdU6QMetSYkzlvKSZCoasyTE22"
@@ -12,6 +12,18 @@ const SPT_LIST = [
 const sent = new Set();
 let ws;
 let reconnectTimer;
+
+// 保活函数
+function keepAlive() {
+  setInterval(async () => {
+    try {
+      await axios.get(SELF_URL, { timeout: 8000 });
+      console.log("💓 保活请求发送成功");
+    } catch (e) {
+      console.log("💓 保活请求失败", e.message);
+    }
+  }, 12 * 60 * 1000); // 12分钟一次
+}
 
 async function push(msg) {
   const title = "【方程式新闻快讯】";
@@ -40,11 +52,9 @@ function connect() {
   ws.on('message', (raw) => {
     try {
       const msg = JSON.parse(raw);
-      // 去重键：时间戳+标题，防止重复推送
       const key = `${msg.timestamp}-${msg.news_title}`;
       if (sent.has(key)) return;
       sent.add(key);
-      // 防止Set无限膨胀
       if (sent.size > 200) sent.clear();
       push(msg);
     } catch (err) {
@@ -63,12 +73,11 @@ function connect() {
   });
 }
 
-// 启动连接
 connect();
+keepAlive();
 
-// 保活页面，Render 访问这个地址就知道服务在线
 app.get('/', (req, res) => {
-  res.send("EquationNews WS 监控正在运行");
+  res.send("EquationNews WS 监控正在运行 | 内置保活已开启");
 });
 
 app.listen(PORT, () => {
