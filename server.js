@@ -3,7 +3,6 @@ const axios = require('axios');
 const app = express();
 const PORT = process.env.PORT || 10000;
 
-// 存放已经推送过的新闻编号
 const sentSet = new Set();
 
 async function fetchNews() {
@@ -21,20 +20,32 @@ async function fetchNews() {
   }
 }
 
-// 这里改成你自己的微信推送webhook（例如Server酱）
-const PUSH_URL = "在这里填你的推送地址";
+// 两个SPT，同时推送
+const SPT_LIST = [
+  "SPT_S5zJehBYa32q0yhW9sxRpwoXNne1",
+  "SPT_m2DdU6QMetSYkzlvKSZCoasyTE22"
+];
 
 async function pushMsg(item) {
-  const text = `【方程式快讯】\n${item.zh}\n频道：${item.channels.join(',')}\n币种：${item.coins.join(',')}`;
-  try {
-    await axios.post(PUSH_URL, {
-      text: text
-    });
-    console.log("已推送并记录id：", item.no);
-    sentSet.add(item.no);
-  } catch (e) {
-    console.error("推送失败", e.message);
+  const title = "【方程式快讯】";
+  const desp = `${item.zh}
+频道：${item.channels.join(',')}
+币种：${item.coins.join(',')}
+时间：${item.time}`;
+
+  for (const spt of SPT_LIST) {
+    const pushUrl = `https://push.ft07.com/send/${spt}.send`;
+    try {
+      await axios.post(pushUrl, {
+        title: title,
+        desp: desp
+      });
+      console.log("✅ 推送成功，spt:", spt, "no:", item.no);
+    } catch (e) {
+      console.error("❌ 推送失败 spt:", spt, e.response?.data || e.message);
+    }
   }
+  sentSet.add(item.no);
 }
 
 app.get('/', async (req, res) => {
